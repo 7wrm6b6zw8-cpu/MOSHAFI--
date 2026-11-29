@@ -1,15 +1,45 @@
-@media (max-width: 960px) {
-  .mushaf-workspace.with-tafsir {
-    grid-template-columns: 1fr;
-  }
-
+/* ===== هواتف صغيرة ===== */
+@media (max-width: 380px) {
+  .app-container { padding: 0 12px; }
+  .brand-tag { display: none; }
+  .app-header h1 { font-size: 1.5rem; }
+  .nav-item { font-size: 0.64rem; }
+  .nav-item svg { padding: 4px 13px; }
+  .word-sync-ayah { font-size: 1.4rem; }
+  .surah-card-actions { gap: 6px; }
 }
 
 @media (max-width: 680px) {
-  .app-header { padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px; }
-  .app-container { padding: 0 12px; }
+  .app-header { padding-inline: 14px; }
+  .card { padding: 14px; border-radius: 18px; }
+  .hero-card { padding: 18px 14px 14px; }
+}
 
-  .word-sync-ayah {
-    font-size: 1.25rem;
+/* ===== أجهزة لوحية وحاسوب ===== */
+@media (min-width: 600px) {
+  .hero-actions { grid-template-columns: 1fr 1fr; }
+}
+
+@media (min-width: 900px) {
+  .app-container { margin-top: 24px; }
+
+  .main-nav {
+    left: 50%; right: auto; width: min(640px, calc(100% - 32px)); transform: translateX(-50%);
+    bottom: 12px; padding-bottom: 0; border: 1px solid var(--line); border-radius: 24px; overflow: hidden;
+    box-shadow: var(--sh-3);
   }
+  :root { --bottom-ui: calc(var(--nav-h) + 12px); }
+  body.has-player { --bottom-ui: calc(var(--nav-h) + var(--mini-h) + 22px); }
+  .mini-player { bottom: calc(var(--nav-h) + 22px); }
+
+  .surah-grid { display: grid; grid-template-columns: repeat(2, 1fr); column-gap: 28px; }
+  .surah-card:nth-last-child(2):nth-child(odd) { border-bottom: none; }
+
+  .mushaf-page-frame { max-width: 720px; width: calc(100% - 24px); margin-inline: auto; padding: 22px 30px; }
+  .reader-tools { align-items: center; }
+  .tools-row { justify-content: center; }
+}
+
+@media (min-width: 900px) {
+  .reader-pager { width: calc(100% - 24px); max-width: 720px; margin-inline: auto; padding-inline: 0; }
 }

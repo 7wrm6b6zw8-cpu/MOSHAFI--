@@ -8,6 +8,10 @@ import { SearchManager } from './search.js';
 import { CHAPTERS, escapeHtml as esc, normalizeArabic } from './data.js';
 import { ProgressTracker } from './progress.js';
 
+const ICO_READ = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2V4zm20 0h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8V4z"/></svg>';
+const ICO_LISTEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>';
+const ICO_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+
 class MoshafiApp {
   constructor() {
     this.storage = new StorageManager();
@@ -60,6 +64,13 @@ class MoshafiApp {
     this.injectExtras();
     this.mushaf.onPageViewed = (page) => this.onPageRead(page);
     this.player.init(this.chapters);
+
+    // تعبئة مسار شريط التقدم بلون العلامة (تُرسم بمتغير CSS)
+    const seek = document.getElementById('player-seek-bar');
+    const paintSeek = () => seek.style.setProperty('--p', `${seek.value}%`);
+    seek.addEventListener('input', paintSeek);
+    this.player.audio.addEventListener('timeupdate', paintSeek);
+    this.player.audio.addEventListener('loadedmetadata', paintSeek);
     this.search.init();
 
     this.refreshDownloadsView().catch(() => {});
@@ -161,10 +172,11 @@ class MoshafiApp {
 
     // Home resume buttons
     const lastCh = this.chapters.find(c => c.id === s.lastListening?.surah);
-    document.getElementById('btn-resume-reading').querySelector('span').textContent =
-      `متابعة القراءة (صفحة ${s.lastReading?.page || 1})`;
-    document.getElementById('btn-resume-listening').querySelector('span').textContent =
-      `متابعة الاستماع (${lastCh ? 'سورة ' + lastCh.name_arabic + ' — آية ' + (s.lastListening?.ayah || 1) : 'سورة الفاتحة'})`;
+    const lastReadCh = this.chapters.find(c => c.id === s.lastReading?.surah);
+    document.getElementById('resume-reading-sub').textContent =
+      `${lastReadCh ? 'سورة ' + lastReadCh.name_arabic + ' · ' : ''}صفحة ${s.lastReading?.page || 1}`;
+    document.getElementById('resume-listening-sub').textContent =
+      lastCh ? `سورة ${lastCh.name_arabic} · آية ${s.lastListening?.ayah || 1}` : 'سورة الفاتحة';
   }
 
   populateSelectors() {
@@ -209,6 +221,7 @@ class MoshafiApp {
     if (viewName === 'mushaf') requestAnimationFrame(() => this.mushaf.fitPage());
 
     this.updateWakeLock();
+    if (viewName === 'home') this.applySettingsToUI();
     if (viewName === 'bookmarks') this.renderBookmarksView();
     if (viewName === 'downloads') this.refreshDownloadsView();
   }
@@ -225,12 +238,14 @@ class MoshafiApp {
       <div class="surah-card">
         <div class="surah-card-top">
           <span class="surah-number">${c.id}</span>
-          <span class="surah-name-ar">سورة ${c.name_arabic}</span>
-          <span class="badge">${c.verses_count} آية</span>
+          <span class="surah-info">
+            <span class="surah-name-ar">سورة ${c.name_arabic}</span>
+            <span class="surah-meta">${c.verses_count} آية · صفحة ${c.pages?.[0] ?? ''}</span>
+          </span>
         </div>
         <div class="surah-card-actions">
-          <button class="btn btn-primary btn-sm" data-open-surah="${c.id}" type="button"><span>قراءة</span></button>
-          <button class="btn btn-gold btn-sm" data-play-surah="${c.id}" type="button"><span>استماع</span></button>
+          <button class="row-btn row-btn-read" data-open-surah="${c.id}" type="button" aria-label="قراءة سورة ${c.name_arabic}" title="قراءة">${ICO_READ}</button>
+          <button class="row-btn row-btn-listen" data-play-surah="${c.id}" type="button" aria-label="استماع لسورة ${c.name_arabic}" title="استماع">${ICO_LISTEN}</button>
         </div>
       </div>
     `).join('');
@@ -258,11 +273,13 @@ class MoshafiApp {
       <div class="surah-card">
         <div class="surah-card-top">
           <span class="surah-number">${c.id}</span>
-          <span class="surah-name-ar">سورة ${c.name_arabic}</span>
-          <span class="badge">${c.verses_count} آية</span>
+          <span class="surah-info">
+            <span class="surah-name-ar">سورة ${c.name_arabic}</span>
+            <span class="surah-meta">${c.verses_count} آية · صفحة ${c.pages?.[0] ?? ''}</span>
+          </span>
         </div>
         <div class="surah-card-actions">
-          <button class="btn btn-primary btn-sm" data-listen-surah="${c.id}" type="button"><span>تشغيل التلاوة</span></button>
+          <button class="row-btn row-btn-read" data-listen-surah="${c.id}" type="button" aria-label="تشغيل سورة ${c.name_arabic}" title="تشغيل التلاوة">${ICO_PLAY}</button>
           <button class="dl-btn" data-dl-surah="${c.id}" type="button"><span>تنزيل</span></button>
         </div>
       </div>
@@ -361,7 +378,10 @@ class MoshafiApp {
       <div class="surah-card" data-name="${normalizeArabic(c.name_arabic)}" data-id="${c.id}">
         <div class="surah-card-top">
           <span class="surah-number">${c.id}</span>
-          <span class="surah-name-ar">سورة ${c.name_arabic}</span>
+          <span class="surah-info">
+            <span class="surah-name-ar">سورة ${c.name_arabic}</span>
+            <span class="surah-meta">${c.verses_count} آية</span>
+          </span>
         </div>
         <button class="dl-btn" data-dl-pkg-surah="${c.id}" type="button">${dlIcon}<span>تنزيل</span></button>
       </div>
@@ -548,14 +568,14 @@ class MoshafiApp {
     // الورد اليومي والختمة
     const grid = document.querySelector('#view-more .dashboard-grid');
     const card = document.createElement('div');
-    card.className = 'card';
+    card.className = 'card wird-card';
     card.innerHTML = `
       <h3>الورد اليومي والختمة</h3>
-      <p id="wird-text"></p>
-      <progress id="wird-bar" max="100" value="0" style="width:100%"></progress>
-      <p id="khatma-text"></p>
-      <progress id="khatma-bar" max="100" value="0" style="width:100%"></progress>
-      <div class="surah-card-actions" style="margin-top:10px;">
+      <p id="wird-text" class="stat-line"></p>
+      <progress id="wird-bar" max="100" value="0"></progress>
+      <p id="khatma-text" class="stat-line"></p>
+      <progress id="khatma-bar" max="100" value="0"></progress>
+      <div class="surah-card-actions wird-actions">
         <label for="wird-target">هدفي اليومي (صفحات):</label>
         <input id="wird-target" type="number" min="1" max="60" class="input input-xs" />
         <button id="btn-reset-khatma" class="btn btn-outline btn-sm" type="button"><span>بدء ختمة جديدة</span></button>
