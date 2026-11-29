@@ -7,6 +7,7 @@ import { SearchManager } from './search.js';
 
 import { CHAPTERS, escapeHtml as esc, normalizeArabic } from './data.js';
 import { ProgressTracker } from './progress.js';
+import { initAnalytics, track } from './analytics.js';
 
 const ICO_READ = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2V4zm20 0h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8V4z"/></svg>';
 const ICO_LISTEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>';
@@ -23,11 +24,11 @@ class MoshafiApp {
 
   async init() {
     await this.storage.init();
-    this.registerServiceWorker();
     this.loadChapters(); // ثابتة محليًا، لا تنتظر الشبكة
     this.applySettingsToUI();
     this.setupNetworkListeners();
     this.setupPWAInstall();
+    initAnalytics();
     this.setupHistory();
 
     this.mushaf = new MushafManager(
@@ -73,10 +74,21 @@ class MoshafiApp {
     this.player.audio.addEventListener('loadedmetadata', paintSeek);
     this.search.init();
 
-    this.refreshDownloadsView().catch(() => {});
-    this.mushaf.init(this.chapters).catch(() => {
-      this.showToast('تعذر تحميل الصفحة. يمكنك التنقل بين الصفحات والسور.');
-    });
+    // الصفحة الأولى أولًا؛ أما تسجيل الـ service worker وقراءة السور المنزّلة (ثقيلة) فبعد ظهور الصفحة وفي وقت الفراغ
+    let deferredDone = false;
+    const runDeferred = () => {
+      if (deferredDone) return;
+      deferredDone = true;
+      this.registerServiceWorker();
+      this.refreshDownloadsView().catch(() => {});
+    };
+    const idle = (fn) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 800));
+    setTimeout(runDeferred, 6000); // ضمان: لا نتأخر أكثر من ذلك حتى لو الشبكة بطيئة
+    this.mushaf.init(this.chapters)
+      .catch(() => {
+        this.showToast('تعذر تحميل الصفحة. يمكنك التنقل بين الصفحات والسور.');
+      })
+      .finally(() => idle(runDeferred));
   }
 
   registerServiceWorker() {
@@ -206,6 +218,7 @@ class MoshafiApp {
 
   switchView(viewName, push = true) {
     const cur = document.querySelector('.view.active')?.id.replace('view-', '');
+    if (cur !== viewName) track('view', { name: viewName });
     if (push && cur !== viewName) history.pushState({ view: viewName }, '');
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.querySelectorAll('.nav-item').forEach(btn => {

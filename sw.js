@@ -1,5 +1,5 @@
 // عند كل نشر جديد: غيّر رقم VERSION ليتجدد الكاش (والـ shell يتحدّث تلقائيًا أيضًا بنمط stale-while-revalidate)
-const VERSION = 'v11';
+const VERSION = 'v13';
 const APP_SHELL_CACHE = `moshafi-shell-${VERSION}`;
 const RUNTIME_CACHE = `moshafi-runtime-${VERSION}`;
 const AUDIO_CACHE = 'moshafi-audio-v1'; // يديره التطبيق (التنزيلات) ولا يُحذف هنا
@@ -9,13 +9,15 @@ const SHELL_ASSETS = [
   './', './index.html', './manifest.json',
   './main.css', './mushaf.css', './player.css', './responsive.css',
   './app.js', './mushaf.js', './audio.js', './word-sync.js', './tafsir.js',
-  './search.js', './storage.js', './config.js', './data.js', './quran-api.js', './progress.js',
+  './search.js', './storage.js', './config.js', './data.js', './quran-api.js', './progress.js', './analytics.js',
   './icon-192.png', './icon-512.png',
   './icon-maskable-192.png', './icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(APP_SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)));
+  event.waitUntil(caches.open(APP_SHELL_CACHE).then((cache) =>
+    Promise.all(SHELL_ASSETS.map((u) => cache.add(new Request(u, { cache: 'reload' }))))
+  ));
   self.skipWaiting();
 });
 
@@ -46,16 +48,21 @@ async function staleWhileRevalidate(request, cacheName, { trim = 0 } = {}) {
   return cached || network;
 }
 
-// ملفات التطبيق: الإنترنت أولًا (فتظهر التحديثات فورًا)، والمخزَّن عند انقطاع الاتصال
-async function networkFirst(request, cacheName) {
+// ملفات التطبيق: من الكاش فورًا (يفتح التطبيق بسرعة حتى مع شبكة ضعيفة) مع تحديث الكاش في الخلفية
+// فتظهر النسخة الجديدة في الفتحة التالية. لو الملف غير موجود في الكاش نجلبه من الشبكة.
+async function cacheFirstRevalidate(event, request, cacheName, { fallbackKey = null } = {}) {
   const cache = await caches.open(cacheName);
-  try {
-    const res = await fetch(request);
-    if (res && res.ok) cache.put(request, res.clone());
-    return res;
-  } catch {
-    return (await cache.match(request)) || Response.error();
-  }
+  let cached = await cache.match(request, { ignoreSearch: true });
+  if (!cached && fallbackKey) cached = await cache.match(fallbackKey);
+  const update = fetch(request, { cache: 'no-cache' })
+    .then((res) => {
+      if (res && res.ok) cache.put(request, res.clone());
+      return res;
+    })
+    .catch(() => null);
+  event.waitUntil(update); // يبقي الـ worker حيًّا حتى يكتمل تحديث الكاش
+  if (cached) return cached;
+  return (await update) || Response.error();
 }
 
 self.addEventListener('fetch', (event) => {
@@ -66,12 +73,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === location.origin) {
     // التنقل بدون إنترنت يرجع إلى index.html
     if (request.mode === 'navigate') {
-      event.respondWith(
-        networkFirst(request, APP_SHELL_CACHE).then((r) => r || caches.match('./index.html'))
-      );
+      event.respondWith(cacheFirstRevalidate(event, request, APP_SHELL_CACHE, { fallbackKey: './index.html' }));
       return;
     }
-    event.respondWith(networkFirst(request, APP_SHELL_CACHE));
+    event.respondWith(cacheFirstRevalidate(event, request, APP_SHELL_CACHE));
     return;
   }
 

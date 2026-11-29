@@ -27,8 +27,9 @@ async function fetchWithRetry(url, { tries = 3, timeoutMs = 15000 } = {}) {
 
 // جلب صفحة كاملة (per_page=50 حتى لا تُقطع الصفحات الطويلة) وتخزينها في pages_cache
 export async function fetchPageVerses(pageNumber) {
-  const url = `${API_BASE}/verses/by_page/${pageNumber}?language=ar&words=true&word_fields=text_uthmani,char_type_name&fields=${VERSE_FIELDS}&per_page=50`;
-  const res = await fetchWithRetry(url);
+  // بدون words=true: عرض الصفحة لا يستخدم الكلمات (تحتاجها المزامنة فقط وتأتي من by_chapter) فالرد أصغر بكثير
+  const url = `${API_BASE}/verses/by_page/${pageNumber}?language=ar&fields=${VERSE_FIELDS}&per_page=50`;
+  const res = await fetchWithRetry(url, { timeoutMs: 10000 });
   const data = await res.json();
   const verses = data.verses || [];
   if (!verses.length) throw new Error('صفحة فارغة');

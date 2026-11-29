@@ -164,7 +164,7 @@ export class AudioPlayerManager {
     // timeupdate يستمر والشاشة مقفولة (على عكس requestAnimationFrame)
     this.audio.addEventListener('timeupdate', () => {
       this.updateProgressUI();
-      this.tick();
+      if (document.hidden || !this.syncTimer) this.tick(); // المؤقت يغطي الحالة العادية؛ timeupdate للخلفية والتنقل اليدوي
     });
     this.audio.addEventListener('error', () => {
       if (this.audio.src && !this.loadingAudio) this.onNotify('حدث خطأ في تشغيل الصوت. تحقق من الاتصال أو نزّل السورة.');
@@ -377,6 +377,9 @@ export class AudioPlayerManager {
 
   updatePositionState() {
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+    const now = Date.now();
+    if (now - (this._posAt || 0) < 1000) return; // مرة كل ثانية تكفي (كان 10 مرات/ثانية)
+    this._posAt = now;
     const d = this.audio.duration;
     if (!Number.isFinite(d) || d <= 0) return;
     try {

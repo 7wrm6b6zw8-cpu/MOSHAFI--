@@ -9,6 +9,8 @@
   <meta name="apple-mobile-web-app-title" content="مصحفي" />
   <title>مصحفي | MOSHAFI — القرآن الكريم</title>
 
+  <script async src="https://cloud.umami.is/script.js" data-website-id="a088ed7b-fb8d-482d-a511-caf409c6c379" data-domains="moshafi-quran.pages.dev"></script>
+
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
@@ -16,7 +18,22 @@
   <!-- الخطوط: خط عثماني أصيل من مجمع الملك فهد / Quran.com وخط عربي حديث -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Aref+Ruqaa:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Aref+Ruqaa:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Aref+Ruqaa:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" /></noscript>
+  <link rel="preconnect" href="https://api.quran.com" crossorigin />
+
+  <link rel="modulepreload" href="./app.js" />
+  <link rel="modulepreload" href="./storage.js" />
+  <link rel="modulepreload" href="./tafsir.js" />
+  <link rel="modulepreload" href="./word-sync.js" />
+  <link rel="modulepreload" href="./mushaf.js" />
+  <link rel="modulepreload" href="./audio.js" />
+  <link rel="modulepreload" href="./search.js" />
+  <link rel="modulepreload" href="./data.js" />
+  <link rel="modulepreload" href="./progress.js" />
+  <link rel="modulepreload" href="./analytics.js" />
+  <link rel="modulepreload" href="./config.js" />
+  <link rel="modulepreload" href="./quran-api.js" />
 
   <link rel="stylesheet" href="./main.css" />
   <link rel="stylesheet" href="./mushaf.css" />

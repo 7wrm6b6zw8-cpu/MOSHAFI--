@@ -58,8 +58,7 @@
 
 /* الخلفية والنافذة */
 .player-backdrop {
-  position: fixed; inset: 0; z-index: 170; background: rgba(3, 18, 13, 0.55);
-  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  position: fixed; inset: 0; z-index: 170; background: rgba(3, 18, 13, 0.62);
   opacity: 0; pointer-events: none; transition: opacity 0.28s ease;
 }
 .sheet-open .player-backdrop { opacity: 1; pointer-events: auto; }

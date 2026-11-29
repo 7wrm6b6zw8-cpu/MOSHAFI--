@@ -174,16 +174,20 @@ export class MushafManager {
     document.getElementById('meta-page-num').textContent = `صفحة ${this.currentPage}`;
 
     const container = document.getElementById('mushaf-content');
-    container.innerHTML = '<div class="loading-state">جارٍ تحميل الصفحة بالرسم العثماني الموثق...</div>';
-
     const seq = ++this.loadSeq;
+    // نعرض رسالة التحميل فقط لو تأخر الجلب (الصفحات المحفوظة تظهر فورًا بلا وميض)
+    const loadingTimer = setTimeout(() => {
+      if (seq === this.loadSeq) container.innerHTML = '<div class="loading-state">جارٍ تحميل الصفحة بالرسم العثماني الموثق...</div>';
+    }, 150);
     let verses;
     try {
       verses = await getPageVerses(this.storage, this.currentPage);
     } catch (err) {
+      clearTimeout(loadingTimer);
       if (seq === this.loadSeq) this.showLoadError(err, highlightVerseKey);
       return;
     }
+    clearTimeout(loadingTimer);
     if (seq !== this.loadSeq) return; // وصل طلب أحدث
     this.loadFailed = false;
 
@@ -207,11 +211,27 @@ export class MushafManager {
     }
 
     this.renderPage(highlightVerseKey);
+    this.prefetchAdjacent();
 
     // الصفحة تُحتسب مقروءة بعد 15 ثانية من فتحها
     clearTimeout(this.readTimer);
     const viewed = this.currentPage;
     this.readTimer = setTimeout(() => this.onPageViewed && this.onPageViewed(viewed), 15000);
+  }
+
+  // تحميل الصفحة التالية ثم السابقة بهدوء بعد استقرار الصفحة الحالية (يتخطى الشبكات البطيئة ووضع توفير البيانات)
+  prefetchAdjacent() {
+    clearTimeout(this.prefetchTimer);
+    const around = this.currentPage;
+    this.prefetchTimer = setTimeout(async () => {
+      const conn = navigator.connection;
+      if (!navigator.onLine || conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType || '')) return;
+      for (const p of [around + 1, around - 1]) {
+        if (this.currentPage !== around) return; // المستخدم انتقل، نوقف
+        if (p < 1 || p > 604) continue;
+        try { await getPageVerses(this.storage, p); } catch { return; }
+      }
+    }, 800);
   }
 
   // رسالة خطأ صادقة: لا نقول «غير متصل» إلا لو المتصفح فعلًا غير متصل، ونعرض سبب الفشل وزر إعادة المحاولة
@@ -307,7 +327,7 @@ export class MushafManager {
     container.scrollTop = 0;
     if (this.mode === 'page') {
       this.fitPage();
-      document.fonts?.ready?.then(() => this.fitPage());
+      if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => this.fitPage());
     }
 
     // Bind clicks on verses
@@ -336,7 +356,7 @@ export class MushafManager {
     if (!el || this.mode !== 'page' || !el.querySelector('.ayah-inline')) return;
     if (el.clientHeight < 120) return; // القسم مخفي حاليًا
     let lo = 12, hi = 34, best = 12;
-    for (let i = 0; i < 9; i++) {
+    while (hi - lo > 0.25) {
       const mid = (lo + hi) / 2;
       el.style.fontSize = `${mid}px`;
       if (el.scrollHeight <= el.clientHeight + 1) { best = mid; lo = mid; } else { hi = mid; }
