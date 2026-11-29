@@ -1,5 +1,5 @@
 // عند كل نشر جديد: غيّر رقم VERSION ليتجدد الكاش (والـ shell يتحدّث تلقائيًا أيضًا بنمط stale-while-revalidate)
-const VERSION = 'v13';
+const VERSION = 'v14';
 const APP_SHELL_CACHE = `moshafi-shell-${VERSION}`;
 const RUNTIME_CACHE = `moshafi-runtime-${VERSION}`;
 const AUDIO_CACHE = 'moshafi-audio-v1'; // يديره التطبيق (التنزيلات) ولا يُحذف هنا
@@ -16,7 +16,11 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(APP_SHELL_CACHE).then((cache) =>
-    Promise.all(SHELL_ASSETS.map((u) => cache.add(new Request(u, { cache: 'reload' }))))
+    Promise.all(SHELL_ASSETS.map(async (u) => {
+      const res = await fetch(new Request(u, { cache: 'reload' }));
+      if (!res.ok) throw new Error(`precache failed: ${u} (${res.status})`);
+      await cache.put(u, await cleanResponse(res));
+    }))
   ));
   self.skipWaiting();
 });
@@ -28,6 +32,14 @@ self.addEventListener('activate', (event) => {
     ).then(() => self.clients.claim())
   );
 });
+
+// سفاري/كروم يرفضان تسليم رد فيه تحويل (redirected) لطلب تنقل: «Response served by service worker has redirections».
+// نعيد بناء الرد كنسخة نظيفة بنفس المحتوى.
+async function cleanResponse(res) {
+  if (!res || !res.redirected) return res;
+  const body = await res.blob();
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
 
 async function trimCache(cache, max) {
   const keys = await cache.keys();
@@ -55,13 +67,13 @@ async function cacheFirstRevalidate(event, request, cacheName, { fallbackKey = n
   let cached = await cache.match(request, { ignoreSearch: true });
   if (!cached && fallbackKey) cached = await cache.match(fallbackKey);
   const update = fetch(request, { cache: 'no-cache' })
-    .then((res) => {
-      if (res && res.ok) cache.put(request, res.clone());
+    .then(async (res) => {
+      if (res && res.ok) await cache.put(request, await cleanResponse(res.clone()));
       return res;
     })
     .catch(() => null);
   event.waitUntil(update); // يبقي الـ worker حيًّا حتى يكتمل تحديث الكاش
-  if (cached) return cached;
+  if (cached) return cleanResponse(cached); // يشمل النسخ القديمة المحفوظة قبل هذا الإصلاح
   return (await update) || Response.error();
 }
 
