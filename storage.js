@@ -1,5 +1,5 @@
 const DB_NAME = 'moshafi_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const AUDIO_CACHE_NAME = 'moshafi-audio-v1';
 
 const DEFAULT_STATE = {
@@ -7,7 +7,7 @@ const DEFAULT_STATE = {
   quranFontSize: 28,
   uiFontSize: 16,
   mushafMode: 'page', // 'page' | 'verse'
-  reciterId: 7, // Mishary Rashid Alafasy on Quran.com API v4
+  reciterId: 7, // Mishary Rashid Alafasy on Quran.com API v4 (رقم) — أو 'mq:<id>' لقارئ من مكتبة mp3quran
   tafsirId: 16, // التفسير الميسر
   playbackRate: 1,
   simpleMode: true,
@@ -36,6 +36,10 @@ export class StorageManager {
         if (!db.objectStoreNames.contains('tafsir_cache')) {
           db.createObjectStore('tafsir_cache', { keyPath: 'key' }); // key: `${tafsirId}_${verseKey}`
         }
+        // v2: مخزن عام للبيانات المخبأة (قائمة القراء والإذاعات وغيرها)
+        if (!db.objectStoreNames.contains('kv')) {
+          db.createObjectStore('kv', { keyPath: 'key' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -56,8 +60,36 @@ export class StorageManager {
   saveSettings(partial) {
     const current = this.getSettings();
     const updated = { ...current, ...partial, uiVersion: 2 };
-    localStorage.setItem('moshafi_settings', JSON.stringify(updated));
+    try { localStorage.setItem('moshafi_settings', JSON.stringify(updated)); } catch { /* ممتلئ أو محظور: نكمل بالذاكرة */ }
     return updated;
+  }
+
+  // امتثالًا لشروط Quran Foundation: محتواها المخزّن من الاستجابات العادية (آيات/تفسير/توقيت) لا يبقى أكثر من أسبوع.
+  // الصوت المنزّل بطلب المستخدم لا يُمسّ. يُرجع عدد ما أُزيل.
+  async purgeExpiredQfContent(maxAgeMs = 7 * 24 * 3600 * 1000) {
+    const now = Date.now(); let removed = 0;
+    try {
+      for (const [store, field, keyField] of [['pages_cache', 'savedAt', 'pageNumber'], ['tafsir_cache', 'updatedAt', 'key']]) {
+        for (const r of await this.getAllRecords(store)) {
+          if (!(now - (r[field] || 0) < maxAgeMs)) { await this.deleteRecord(store, r[keyField]); removed++; }
+        }
+      }
+      for (const p of await this.getAllRecords('surah_packages')) {
+        if ((p.verses || p.audioFileMeta) && !(now - (p.textSavedAt || 0) < maxAgeMs)) {
+          await this.putRecord('surah_packages', { ...p, verses: null, audioFileMeta: null, textExpired: true }); removed++;
+        }
+      }
+    } catch { /* التخزين غير متاح: لا شيء نفعله */ }
+    return removed;
+  }
+
+  // مخزن عام: يرجع { value, savedAt } أو null
+  async kvGet(key) {
+    try { return await this.getRecord('kv', key); } catch { return null; }
+  }
+
+  async kvSet(key, value) {
+    try { await this.putRecord('kv', { key, value, savedAt: Date.now() }); return true; } catch { return false; }
   }
 
   async putRecord(storeName, value) {

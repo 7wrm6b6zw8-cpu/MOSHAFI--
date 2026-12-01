@@ -1,5 +1,5 @@
 // عند كل نشر جديد: غيّر رقم VERSION ليتجدد الكاش (والـ shell يتحدّث تلقائيًا أيضًا بنمط stale-while-revalidate)
-const VERSION = 'v14';
+const VERSION = 'v17';
 const APP_SHELL_CACHE = `moshafi-shell-${VERSION}`;
 const RUNTIME_CACHE = `moshafi-runtime-${VERSION}`;
 const AUDIO_CACHE = 'moshafi-audio-v1'; // يديره التطبيق (التنزيلات) ولا يُحذف هنا
@@ -10,6 +10,8 @@ const SHELL_ASSETS = [
   './main.css', './mushaf.css', './player.css', './responsive.css',
   './app.js', './mushaf.js', './audio.js', './word-sync.js', './tafsir.js',
   './search.js', './storage.js', './config.js', './data.js', './quran-api.js', './progress.js', './analytics.js',
+  './features.css', './icons.js', './reciters.js', './reciters-ui.js', './radio.js', './prayer-calc.js', './prayer.js', './qibla.js',
+  './privacy.html', './terms.html', './azkar-data.js', './azkar.js', './hifz-engine.js', './hifz.js', './home.js',
   './icon-192.png', './icon-512.png',
   './icon-maskable-192.png', './icon-maskable-512.png'
 ];
@@ -45,6 +47,50 @@ async function trimCache(cache, max) {
   const keys = await cache.keys();
   for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
+
+// ===== محتوى Quran Foundation: شبكة أولًا + كاش مؤقت لا يتجاوز 6 أيام (شروطهم: لا تخزين أكثر من أسبوع) =====
+const QF_HOSTS = ['api.quran.com', 'apis.quran.foundation'];
+const QF_MAX_AGE = 6 * 24 * 3600 * 1000;
+const isQf = (url) => QF_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h));
+
+async function qfNetworkFirst(request) {
+  const cache = await caches.open(RUNTIME_CACHE);
+  const fromCache = async () => {
+    const cached = await cache.match(request);
+    const at = cached ? Number(cached.headers.get('x-sw-cached-at')) : 0;
+    if (cached && at && Date.now() - at < QF_MAX_AGE) return cached;
+    if (cached) await cache.delete(request);
+    return null;
+  };
+  const net = fetch(request).then(async (res) => {
+    if (res && res.ok) {
+      const body = await res.clone().blob();
+      const h = new Headers(res.headers); h.set('x-sw-cached-at', String(Date.now()));
+      cache.put(request, new Response(body, { status: res.status, statusText: res.statusText, headers: h })).then(() => trimCache(cache, RUNTIME_MAX_ENTRIES));
+    }
+    return res;
+  });
+  // شبكة بطيئة (> 7 ث): نستخدم نسخة حديثة إن وُجدت
+  const slow = new Promise((resolve) => setTimeout(async () => resolve(await fromCache()), 7000));
+  try { return (await Promise.race([net, slow])) || net; }
+  catch (err) { const c = await fromCache(); if (c) return c; throw err; }
+}
+
+async function purgeQfRuntime() {
+  const cache = await caches.open(RUNTIME_CACHE);
+  let removed = 0;
+  for (const req of await cache.keys()) {
+    if (!isQf(new URL(req.url))) continue;
+    const res = await cache.match(req);
+    const at = res ? Number(res.headers.get('x-sw-cached-at')) : 0;
+    if (!at || Date.now() - at >= QF_MAX_AGE) { await cache.delete(req); removed++; }
+  }
+  return removed;
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'purge-qf') event.waitUntil(purgeQfRuntime().then(n => event.source && event.source.postMessage({ type: 'purge-qf-done', removed: n })));
+});
 
 async function staleWhileRevalidate(request, cacheName, { trim = 0 } = {}) {
   const cache = await caches.open(cacheName);
@@ -92,7 +138,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com') || url.hostname.includes('api.quran.com')) {
+  if (isQf(url)) { event.respondWith(qfNetworkFirst(request)); return; }
+
+  if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
     event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE, { trim: RUNTIME_MAX_ENTRIES }));
   }
 });

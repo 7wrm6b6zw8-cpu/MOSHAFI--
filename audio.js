@@ -1,15 +1,8 @@
-import { API_BASE } from './config.js';
 import { fetchChapterVerses, getPageVerses } from './quran-api.js';
+import { library, QC_RECITERS } from './reciters.js';
 
-export const VERIFIED_RECITERS = [
-  { id: 7, name: 'مشاري راشد العفاسي', style: 'مرتل' },
-  { id: 2, name: 'عبد الباسط عبد الصمد', style: 'مرتل' },
-  { id: 3, name: 'عبد الرحمن السديس', style: 'مرتل' },
-  { id: 4, name: 'أبو بكر الشاطري', style: 'مرتل' },
-  { id: 5, name: 'هاني الرفاعي', style: 'مرتل' },
-  { id: 6, name: 'محمود خليل الحصري', style: 'مرتل' },
-  { id: 10, name: 'سعود الشريم', style: 'مرتل' }
-];
+// للتوافق مع الشيفرة القديمة: القراء السبعة الأصليون (مصدر Quran.com مع توقيت الكلمات)
+export const VERIFIED_RECITERS = QC_RECITERS;
 
 export class AudioPlayerManager {
   constructor(storage, tafsirManager, wordSync, onVerseChange, onJumpToMushaf, onNotify) {
@@ -23,7 +16,7 @@ export class AudioPlayerManager {
     this.audio = document.getElementById('quran-audio-element');
     this.chapters = [];
     this.currentSurah = 1;
-    this.currentReciterId = 7;
+    this.currentReciterId = '7';
     this.currentVerseKey = '1:1';
     this.versesData = [];
     this.syncTimer = null;
@@ -39,15 +32,22 @@ export class AudioPlayerManager {
     this.stopAtSurahEnd = false;
     this.loadingAudio = false;
     this.syncOffsetMs = 0; // ضبط يدوي لتقدّم/تأخّر التمييز لكل قارئ
+    this.rangePlan = null; // تشغيل نطاق آيات عددًا من المرات (يستخدمه قسم الحفظ)
+    this._rangeLoading = false;
+    this.queue = [];       // قائمة التشغيل: [{ surah, reciterKey }]
+    this.queueIndex = -1;
+    this.onQueueChange = null;
   }
 
   init(chapters) {
     this.chapters = chapters;
     const settings = this.storage.getSettings();
-    this.currentReciterId = settings.reciterId || 7;
+    this.currentReciterId = String(settings.reciterId || 7);
     this.currentSurah = settings.lastListening?.surah || 1;
     this.currentVerseKey = `${this.currentSurah}:${settings.lastListening?.ayah || 1}`;
     this.audio.playbackRate = settings.playbackRate || 1;
+    this.queue = Array.isArray(settings.playQueue) ? settings.playQueue : [];
+    this.queueIndex = Number.isInteger(settings.playQueueIndex) ? settings.playQueueIndex : -1;
 
     this.bindControls();
     this.setupMediaSession();
@@ -156,6 +156,8 @@ export class AudioPlayerManager {
       if (repeatMode === 'surah') {
         this.audio.currentTime = 0;
         this.audio.play();
+      } else if (this.queue.length && this.queueIndex < this.queue.length - 1) {
+        this.playQueueIndex(this.queueIndex + 1);
       } else if (this.currentSurah < 114) {
         this.loadAndPlaySurah(this.currentSurah + 1, 1);
       }
@@ -173,13 +175,13 @@ export class AudioPlayerManager {
 
   updateHeaderDisplay() {
     const ch = this.chapters.find(c => c.id === this.currentSurah);
-    const rec = VERIFIED_RECITERS.find(r => r.id === this.currentReciterId);
+    const recName = library.nameOf(this.currentReciterId);
     document.getElementById('player-surah-title').textContent = ch ? `سورة ${ch.name_arabic}` : `سورة ${this.currentSurah}`;
-    document.getElementById('player-reciter-name').textContent = rec ? rec.name : 'قارئ معتمد';
+    document.getElementById('player-reciter-name').textContent = recName + (library.riwayaOf(this.currentReciterId) && !/حفص/.test(library.riwayaOf(this.currentReciterId)) ? ` — ${library.riwayaOf(this.currentReciterId)}` : '');
     document.getElementById('player-verse-badge').textContent = `الآية ${this.currentVerseKey}`;
     document.getElementById('player-mini-title').textContent = ch ? `سورة ${ch.name_arabic}` : `سورة ${this.currentSurah}`;
     document.getElementById('player-mini-sub').textContent =
-      `${rec ? rec.name : 'قارئ معتمد'} · آية ${this.currentVerseKey.split(':')[1] || 1}`;
+      `${recName} · آية ${this.currentVerseKey.split(':')[1] || 1}`;
   }
 
   // ===== واجهة المشغل (شريط مصغّر + نافذة كاملة) =====
@@ -224,9 +226,10 @@ export class AudioPlayerManager {
 
   async loadAndPlaySurah(surahId, startAyah = 1, reciterId = null, startTime = null) {
     const token = ++this.loadToken; // الضغطة الأحدث فقط هي التي تكمل
+    if (!this._rangeLoading) this.rangePlan = null;
     if (reciterId) {
-      this.currentReciterId = reciterId;
-      this.storage.saveSettings({ reciterId });
+      this.currentReciterId = String(reciterId);
+      this.storage.saveSettings({ reciterId: this.currentReciterId });
     }
     this.currentSurah = surahId;
     this.currentVerseKey = `${surahId}:${startAyah}`;
@@ -250,26 +253,26 @@ export class AudioPlayerManager {
         if (this.currentObjectUrl) URL.revokeObjectURL(this.currentObjectUrl);
         this.currentObjectUrl = localBlobUrl;
         audioSrc = localBlobUrl;
-        verses = offlinePkg.verses;
-        audioFileMeta = offlinePkg.audioFileMeta;
+        verses = offlinePkg.verses || null;
+        audioFileMeta = offlinePkg.audioFileMeta || null;
         isOfflinePlayback = true;
+        // نص الآيات/التوقيت انتهت صلاحية حفظه (أسبوع): نحاول تحديثه إن وُجد اتصال، وإلا يعمل الصوت بدون تمييز
+        if (!verses) { try { verses = await fetchChapterVerses(surahId); } catch { verses = []; } if (token !== this.loadToken) return; }
       }
     }
 
     if (!audioSrc) {
       try {
-        const [audioRes, chapterVerses] = await Promise.all([
-          fetch(`${API_BASE}/chapter_recitations/${this.currentReciterId}/${surahId}?segments=true`),
+        const [got, chapterVerses] = await Promise.all([
+          library.getRecitation(this.currentReciterId, surahId),
           fetchChapterVerses(surahId)
         ]);
-        if (!audioRes.ok) throw new Error('فشل الاتصال بمصدر التلاوة');
-        const audioJson = await audioRes.json();
-        audioFileMeta = audioJson.audio_file;
-        audioSrc = audioFileMeta?.audio_url;
+        audioFileMeta = got.audioFileMeta;
+        audioSrc = got.audioUrl;
         verses = chapterVerses;
         if (!audioSrc) throw new Error('لا يوجد ملف صوتي');
-      } catch {
-        if (token === this.loadToken) this.onNotify('تعذر تشغيل السورة. تأكد من الاتصال بالإنترنت أو قم بتنزيل السورة للاستماع بدون إنترنت.');
+      } catch (err) {
+        if (token === this.loadToken) this.onNotify(/غير متوفرة/.test(err?.message || '') ? err.message : 'تعذر تشغيل السورة. تأكد من الاتصال بالإنترنت أو قم بتنزيل السورة للاستماع بدون إنترنت.');
         return;
       }
       if (token !== this.loadToken) return;
@@ -347,6 +350,54 @@ export class AudioPlayerManager {
     }
   }
 
+  // ===== قائمة التشغيل =====
+  addToQueue(surah, reciterKey = null) {
+    const key = String(reciterKey || this.currentReciterId);
+    if (this.queue.some(q => q.surah === surah && q.reciterKey === key)) { this.onNotify('السورة موجودة في القائمة.'); return; }
+    this.queue.push({ surah, reciterKey: key });
+    this.persistQueue();
+    this.onNotify('أُضيفت إلى قائمة التشغيل.');
+  }
+
+  playQueueIndex(i) {
+    const it = this.queue[i];
+    if (!it) return;
+    this.queueIndex = i;
+    this.persistQueue();
+    this.loadAndPlaySurah(it.surah, 1, it.reciterKey);
+  }
+
+  removeFromQueue(i) {
+    this.queue.splice(i, 1);
+    if (i < this.queueIndex) this.queueIndex--;
+    else if (i === this.queueIndex) this.queueIndex = -1;
+    this.persistQueue();
+  }
+
+  clearQueue() { this.queue = []; this.queueIndex = -1; this.persistQueue(); }
+
+  persistQueue() {
+    this.storage.saveSettings({ playQueue: this.queue, playQueueIndex: this.queueIndex });
+    if (this.onQueueChange) this.onQueueChange();
+  }
+
+  // تشغيل نطاق آيات (من..إلى) عددًا من المرات ثم الإيقاف — لقسم الحفظ
+  async playRange(surah, from, to, times, reciterKey, { onDone = null, onRepeat = null } = {}) {
+    this.rangePlan = null;
+    this._rangeLoading = true;
+    try { await this.loadAndPlaySurah(surah, from, reciterKey); } finally { this._rangeLoading = false; }
+    if (this.currentSurah === surah && !this.audio.paused) this.rangePlan = { surah, from, to, times: Math.max(1, times), done: 0, onDone, onRepeat };
+    else if (this.currentSurah === surah && this.audio.src) { this.rangePlan = { surah, from, to, times: Math.max(1, times), done: 0, onDone, onRepeat }; }
+  }
+
+  stopRange() { this.rangePlan = null; this.audio.pause(); }
+
+  // تغيير القارئ أثناء التشغيل مع البقاء على نفس الآية
+  async switchReciter(reciterKey) {
+    const ayah = parseInt(this.currentVerseKey.split(':')[1], 10) || 1;
+    await this.loadAndPlaySurah(this.currentSurah, ayah, reciterKey);
+  }
+
   // ---- Media Session: تحكم من شاشة القفل والإشعارات ----
   setupMediaSession() {
     if (!('mediaSession' in navigator)) return;
@@ -366,10 +417,10 @@ export class AudioPlayerManager {
   updateMediaMetadata() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     const ch = this.chapters.find(c => c.id === this.currentSurah);
-    const rec = VERIFIED_RECITERS.find(r => r.id === this.currentReciterId);
+    const recName = library.nameOf(this.currentReciterId);
     navigator.mediaSession.metadata = new MediaMetadata({
       title: ch ? `سورة ${ch.name_arabic}` : `سورة ${this.currentSurah}`,
-      artist: rec ? rec.name : 'قارئ',
+      artist: recName,
       album: 'مصحفي',
       artwork: [{ src: './icon-512.png', sizes: '512x512', type: 'image/png' }]
     });
@@ -471,6 +522,21 @@ export class AudioPlayerManager {
     const state = this.wordSync.getActiveStateAtMs(currentMs);
     if (!state) return;
 
+    if (!this.audio.paused && this.rangePlan) {
+      const rp = this.rangePlan;
+      const endState = this.wordSync.verseTimings.get(`${rp.surah}:${rp.to}`);
+      if (endState && currentMs >= endState.to - 250) {
+        if (rp.done < rp.times - 1) {
+          rp.done++;
+          const st = this.wordSync.getVerseStartMs(`${rp.surah}:${rp.from}`);
+          if (st !== null) { this.seekToMs(st); if (rp.onRepeat) rp.onRepeat(rp.done + 1); return; }
+        }
+        this.rangePlan = null;
+        this.audio.pause();
+        if (rp.onDone) rp.onDone();
+        return;
+      }
+    }
     if (!this.audio.paused) {
       const repeatMode = document.getElementById('player-repeat-mode').value;
       // هامش 250ms لأن timeupdate يصل كل ~250ms
@@ -627,13 +693,10 @@ export class AudioPlayerManager {
   // حزمة أوفلاين كاملة: الصوت (بث مباشر للكاش) + الآيات + صفحات المصحف + التوقيتات + التفاسير
   async downloadSurahForOffline(surahId, reciterId, onProgress) {
     const ch = this.chapters.find(c => c.id === surahId);
-    const rec = VERIFIED_RECITERS.find(r => r.id === reciterId);
+    reciterId = String(reciterId);
 
     onProgress(3, 'جلب بيانات السورة...');
-    const audioRes = await fetch(`${API_BASE}/chapter_recitations/${reciterId}/${surahId}?segments=true`);
-    if (!audioRes.ok) throw new Error('تعذر جلب بيانات التلاوة');
-    const audioFileMeta = (await audioRes.json()).audio_file;
-    const audioUrl = audioFileMeta?.audio_url;
+    const { audioUrl, audioFileMeta } = await library.getRecitation(reciterId, surahId);
     if (!audioUrl) throw new Error('لا يوجد ملف صوتي');
     const verses = await fetchChapterVerses(surahId);
 
@@ -685,11 +748,13 @@ export class AudioPlayerManager {
       surahId,
       surahName: ch ? ch.name_arabic : `سورة ${surahId}`,
       reciterId,
-      reciterName: rec ? rec.name : '',
+      reciterName: library.nameOf(reciterId),
+      riwaya: library.riwayaOf(reciterId),
       audioUrl,
       audioFileMeta,
       verses,
       sizeBytes: received || contentLength,
+      textSavedAt: Date.now(),
       downloadedAt: new Date().toLocaleDateString('ar-EG')
     });
 

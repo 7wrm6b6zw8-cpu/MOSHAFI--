@@ -2,7 +2,17 @@ import { StorageManager } from './storage.js';
 import { TafsirManager } from './tafsir.js';
 import { WordSyncEngine } from './word-sync.js';
 import { MushafManager } from './mushaf.js';
-import { AudioPlayerManager, VERIFIED_RECITERS } from './audio.js';
+import { AudioPlayerManager } from './audio.js';
+import { library } from './reciters.js';
+import { QF_STRICT } from './config.js';
+import { PrayerManager } from './prayer.js';
+import { AzkarManager } from './azkar.js';
+import { QiblaManager } from './qibla.js';
+import { HifzManager } from './hifz.js';
+import { RecitersUI } from './reciters-ui.js';
+import { RadioManager } from './radio.js';
+import { HomeDashboard } from './home.js';
+import { icon } from './icons.js';
 import { SearchManager } from './search.js';
 
 import { CHAPTERS, escapeHtml as esc, normalizeArabic } from './data.js';
@@ -73,6 +83,32 @@ class MoshafiApp {
     this.player.audio.addEventListener('timeupdate', paintSeek);
     this.player.audio.addEventListener('loadedmetadata', paintSeek);
     this.search.init();
+
+    // امتثال شروط Quran Foundation: لا نبقي نصوصها المخزّنة أكثر من أسبوع (الصوت المنزّل لا يتأثر)
+    if (QF_STRICT) {
+      const purge = () => { this.storage.purgeExpiredQfContent(); navigator.serviceWorker?.controller?.postMessage({ type: 'purge-qf' }); };
+      purge();
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') purge(); });
+    }
+
+    // الأقسام الجديدة (كلها تستخدم نفس التخزين والمشغل والتنقل)
+    library.attach(this.storage);
+    this.prayer = new PrayerManager(this);
+    this.azkar = new AzkarManager(this);
+    this.qibla = new QiblaManager(this);
+    this.hifz = new HifzManager(this);
+    this.recitersUI = new RecitersUI(this);
+    this.radio = new RadioManager(this);
+    this.home = new HomeDashboard(this);
+    this.prayer.init(); this.prayer.start();
+    this.azkar.init(); this.qibla.init(); this.hifz.init();
+    this.recitersUI.init(); this.radio.init();
+    this.home.init();
+    this.bindNewEvents();
+    this.setupPlayerExtras();
+    this.updateHifzBadge();
+    library.onChange(() => this.populateSelectors());
+    setTimeout(() => library.load().catch(() => {}), 1200); // قائمة القراء بعد ظهور الواجهة
 
     // الصفحة الأولى أولًا؛ أما تسجيل الـ service worker وقراءة السور المنزّلة (ثقيلة) فبعد ظهور الصفحة وفي وقت الفراغ
     let deferredDone = false;
@@ -205,15 +241,25 @@ class MoshafiApp {
     ).join('');
 
     // Reciters selects
-    const recOptions = VERIFIED_RECITERS.map(r =>
-      `<option value="${r.id}">${r.name} (${r.style})</option>`
-    ).join('');
-    document.getElementById('listen-reciter-select').innerHTML = recOptions;
-    document.getElementById('setting-reciter').innerHTML = recOptions;
+    const cur = String(this.storage.getSettings().reciterId || 7);
+    const html = this.reciterOptionsHtml(cur);
+    ['listen-reciter-select', 'setting-reciter', 'player-reciter-select'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.innerHTML = html; el.value = cur; }
+    });
+  }
 
-    const currentRec = this.storage.getSettings().reciterId || 7;
-    document.getElementById('listen-reciter-select').value = currentRec;
-    document.getElementById('setting-reciter').value = currentRec;
+  // خيارات القراء: القارئ الحالي أولًا ثم القراء الأساسيون ثم باقي المكتبة
+  reciterOptionsHtml(curKey) {
+    const seen = new Set();
+    const opt = (rec, label) => { if (!rec || seen.has(rec.key)) return ''; seen.add(rec.key); return `<option value="${esc(rec.key)}">${esc(label)}</option>`; };
+    let out = '';
+    const curRec = library.get(curKey);
+    if (curRec) out += opt(curRec, curRec.label);
+    out += `<optgroup label="قراء بتمييز الكلمات">${library.reciters.filter(r => r.recitations[0].provider === 'qc').map(r => opt(r.recitations[0], `${r.name} (${r.recitations[0].style})`)).join('')}</optgroup>`;
+    const mq = library.reciters.filter(r => r.recitations[0].provider === 'mq');
+    if (mq.length) out += `<optgroup label="مكتبة القراء">${mq.map(r => { const rec = library.defaultRecitation(r); return opt(rec, `${r.name}${rec.riwaya && !/حفص/.test(rec.riwaya) ? ' — ' + rec.riwaya : ''}`); }).join('')}</optgroup>`;
+    return out;
   }
 
   switchView(viewName, push = true) {
@@ -222,8 +268,9 @@ class MoshafiApp {
     if (push && cur !== viewName) history.pushState({ view: viewName }, '');
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.querySelectorAll('.nav-item').forEach(btn => {
-      const inMore = ['bookmarks', 'settings', 'search'].includes(viewName);
-      btn.classList.toggle('active', btn.dataset.view === (inMore ? 'more' : viewName));
+      const inMore = ['bookmarks', 'settings', 'search', 'downloads', 'azkar', 'prayer', 'qibla'].includes(viewName);
+      const navView = viewName === 'reciter' ? 'listen' : inMore ? 'more' : viewName;
+      btn.classList.toggle('active', btn.dataset.view === navView);
     });
     const target = document.getElementById(`view-${viewName}`);
     if (target) target.classList.add('active');
@@ -234,7 +281,13 @@ class MoshafiApp {
     if (viewName === 'mushaf') requestAnimationFrame(() => this.mushaf.fitPage());
 
     this.updateWakeLock();
-    if (viewName === 'home') this.applySettingsToUI();
+    if (cur === 'qibla' && viewName !== 'qibla') this.qibla?.hide();
+    if (cur === 'hifz' && viewName !== 'hifz') this.hifz?.hide();
+    if (viewName === 'qibla') this.qibla?.show();
+    if (viewName === 'hifz') this.hifz?.show();
+    if (viewName === 'prayer') this.prayer?.show();
+    if (viewName === 'azkar' && push !== 'keep') { if (!this._azkarDirect) this.azkar.show(null); this._azkarDirect = false; }
+    if (viewName === 'home') { this.applySettingsToUI(); this.home?.today(); }
     if (viewName === 'bookmarks') this.renderBookmarksView();
     if (viewName === 'downloads') this.refreshDownloadsView();
   }
@@ -301,7 +354,7 @@ class MoshafiApp {
     listEl.querySelectorAll('[data-listen-surah]').forEach(btn => {
       btn.addEventListener('click', () => {
         const sId = parseInt(btn.dataset.listenSurah, 10);
-        const recId = parseInt(document.getElementById('listen-reciter-select').value, 10);
+        const recId = document.getElementById('listen-reciter-select').value;
         this.player.loadAndPlaySurah(sId, 1, recId);
       });
     });
@@ -311,9 +364,9 @@ class MoshafiApp {
     });
   }
 
-  async triggerSurahDownload(surahId, triggerBtn = null) {
+  async triggerSurahDownload(surahId, triggerBtn = null, recKey = null) {
     navigator.storage?.persist?.().catch(() => {});
-    const recId = this.storage.getSettings().reciterId || 7;
+    const recId = String(recKey || this.storage.getSettings().reciterId || 7);
     if (triggerBtn) {
       triggerBtn.disabled = true;
       triggerBtn.dataset.busy = '1';
@@ -342,7 +395,7 @@ class MoshafiApp {
     document.getElementById('storage-usage-text').textContent =
       `${usage.usedMB} ميجابايت مستخدمة · ${packages.length} سورة منزّلة`;
 
-    this.downloadedSurahIds = new Set(packages.filter(p => p.reciterId === (this.storage.getSettings().reciterId || 7)).map(p => p.surahId));
+    this.downloadedSurahIds = new Set(packages.filter(p => String(p.reciterId) === String(this.storage.getSettings().reciterId || 7)).map(p => p.surahId));
     const dlList = document.getElementById('downloaded-surahs-list');
     if (packages.length === 0) {
       dlList.innerHTML = '<p class="empty-state">لا توجد سور منزّلة بعد.</p>';
@@ -357,7 +410,7 @@ class MoshafiApp {
             <span class="surah-number">${pkg.surahId}</span>
             <div class="dl-name-wrap">
               <span class="surah-name-ar">سورة ${esc(pkg.surahName)}</span>
-              <span class="dl-sub">${(pkg.sizeBytes / (1024 * 1024)).toFixed(1)} MB · ${esc(pkg.reciterName)}</span>
+              <span class="dl-sub">${(pkg.sizeBytes / (1024 * 1024)).toFixed(1)} MB · ${esc(pkg.reciterName)}${pkg.riwaya && !/حفص/.test(pkg.riwaya) ? ' · ' + esc(pkg.riwaya) : ''}</span>
             </div>
           </div>
           <div class="surah-card-actions">
@@ -369,7 +422,7 @@ class MoshafiApp {
 
       dlList.querySelectorAll('[data-play-offline]').forEach(btn => {
         btn.addEventListener('click', () => {
-          this.player.loadAndPlaySurah(parseInt(btn.dataset.playOffline, 10), 1, parseInt(btn.dataset.rec, 10));
+          this.player.loadAndPlaySurah(parseInt(btn.dataset.playOffline, 10), 1, btn.dataset.rec);
         });
       });
 
@@ -571,7 +624,9 @@ class MoshafiApp {
     about.className = 'notice-bar';
     about.style.marginTop = '16px';
     about.innerHTML = `<strong>عن التطبيق</strong><br>
-      الرواية: حفص عن عاصم. نص الآيات وأرقام الصفحات والتلاوات والتفاسير من واجهة Quran.com API v4 (Quran Foundation).
+      الرواية الأساسية: حفص عن عاصم. نص الآيات والتفاسير من Quran.com API v4 (Quran Foundation). مكتبة القراء والإذاعات وتوقيتات بعض التلاوات من واجهة mp3quran.net. الأذكار من كتب السنة كما في «حصن المسلم». المواقيت تُحسب على جهازك.
+      <br>النص القرآني والتفسير والتلاوات بتوقيت الكلمات: <b>Quran Foundation (Quran.com)</b>. المكتبة الصوتية والإذاعات: <b>MP3Quran.net</b>. الحقوق محفوظة لأصحابها وللقراء المذكورين بأسمائهم.
+      <br><a href="./privacy.html">سياسة الخصوصية</a> · <a href="./terms.html">شروط الاستخدام</a>
       التفاسير: الميسر، ابن كثير، الطبري، السعدي. يُعرض النص متصلًا بخط Amiri Quran وليس بتقسيم الـ 15 سطرًا،
       وللتحقق من أي آية يُرجى الرجوع إلى مصحف مطبوع معتمد.`;
     st.appendChild(about);
@@ -652,7 +707,7 @@ class MoshafiApp {
 
   async downloadBatch(ids, btn) {
     navigator.storage?.persist?.().catch(() => {});
-    const recId = this.storage.getSettings().reciterId || 7;
+    const recId = String(this.storage.getSettings().reciterId || 7);
     const todo = ids.filter(id => !this.downloadedSurahIds?.has(id));
     if (!todo.length) { this.showToast('كل سور هذه المجموعة منزّلة بالفعل.'); return; }
     btn.disabled = true;
@@ -678,7 +733,8 @@ class MoshafiApp {
     const payload = {
       app: 'moshafi', version: 1, exportedAt: new Date().toISOString(),
       pageBookmarks: s.pageBookmarks || [], favoriteVerses: s.favoriteVerses || [],
-      lastReading: s.lastReading, lastListening: s.lastListening
+      lastReading: s.lastReading, lastListening: s.lastListening,
+      extra: Object.fromEntries(['hifzItems', 'hifzPlan', 'hifzGoals', 'hifzLog', 'azkarFavs', 'reciterFavs', 'radioFavs', 'radioCustom', 'prayerLoc', 'prayerMethod', 'prayerAsr', 'tasbih'].filter(k => s[k] !== undefined).map(k => [k, s[k]]))
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
@@ -710,9 +766,18 @@ class MoshafiApp {
           favs.push({ verseKey: key, arabicText: String(f.arabicText || ''), note: String(f.note || ''), createdAt: String(f.createdAt || '') });
         }
       }
-      this.storage.saveSettings({ pageBookmarks: pages, favoriteVerses: favs });
+      const ex = data.extra && typeof data.extra === 'object' ? data.extra : {};
+      const union = (a, b) => [...new Set([...(a || []), ...(Array.isArray(b) ? b : [])])];
+      const items = [...(s.hifzItems || [])];
+      for (const it of (Array.isArray(ex.hifzItems) ? ex.hifzItems : [])) if (it?.id && Number.isInteger(it.surah) && !items.some(x => x.id === it.id)) items.push(it);
+      this.storage.saveSettings({
+        pageBookmarks: pages, favoriteVerses: favs, hifzItems: items,
+        azkarFavs: union(s.azkarFavs, ex.azkarFavs), reciterFavs: union(s.reciterFavs, ex.reciterFavs), radioFavs: union(s.radioFavs, ex.radioFavs),
+        ...(ex.hifzPlan && !s.hifzPlan ? { hifzPlan: ex.hifzPlan } : {}), ...(ex.hifzGoals ? { hifzGoals: ex.hifzGoals } : {}),
+        ...(Array.isArray(ex.radioCustom) ? { radioCustom: [...(s.radioCustom || []), ...ex.radioCustom.filter(c => c?.url && !(s.radioCustom || []).some(x => x.id === c.id))] } : {})
+      });
       this.renderBookmarksView();
-      this.showToast('تم استيراد العلامات والمفضلة.');
+      this.showToast('تم استيراد بياناتك (العلامات والمفضلة والمحفوظات).'); this.hifz?.render(); this.recitersUI?.renderList();
     } catch {
       this.showToast('الملف غير صالح.');
     }
@@ -749,7 +814,7 @@ class MoshafiApp {
     document.getElementById('btn-resume-listening').addEventListener('click', () => {
       const s = this.storage.getSettings();
       const l = s.lastListening || {};
-      this.player.loadAndPlaySurah(l.surah || 1, l.ayah || 1, l.reciterId || s.reciterId || 7, l.time || null);
+      this.player.loadAndPlaySurah(l.surah || 1, l.ayah || 1, String(l.reciterId || s.reciterId || 7), l.time || null);
     });
 
     document.getElementById('btn-download-current-surah').addEventListener('click', (e) => {
@@ -803,16 +868,16 @@ class MoshafiApp {
       this.mushaf.setMode(e.target.value);
     });
     document.getElementById('setting-reciter').addEventListener('change', (e) => {
-      const recId = parseInt(e.target.value, 10);
+      const recId = e.target.value;
       this.storage.saveSettings({ reciterId: recId });
-      document.getElementById('listen-reciter-select').value = recId;
+      this.populateSelectors();
       this.player.currentReciterId = recId;
       this.player.updateHeaderDisplay();
     });
     document.getElementById('listen-reciter-select').addEventListener('change', (e) => {
-      const recId = parseInt(e.target.value, 10);
+      const recId = e.target.value;
       this.storage.saveSettings({ reciterId: recId });
-      document.getElementById('setting-reciter').value = recId;
+      this.populateSelectors();
       this.player.currentReciterId = recId;
       this.player.updateHeaderDisplay();
     });
@@ -835,6 +900,60 @@ class MoshafiApp {
 
     document.getElementById('btn-close-modal').addEventListener('click', () => {
       document.getElementById('app-modal').classList.add('hidden');
+    });
+  }
+
+  // ===== دوال تربط الأقسام الجديدة =====
+  openListenTab(tab) {
+    this.switchView('listen');
+    document.querySelectorAll('[data-listen-tab]').forEach(b => b.classList.toggle('active', b.dataset.listenTab === tab));
+    document.querySelectorAll('.listen-pane').forEach(p => p.classList.toggle('hidden', p.id !== `listen-pane-${tab}`));
+  }
+
+  openVerse(surah, ayah) { this.jumpToVerseInMushaf(`${surah}:${ayah}`); }
+
+  updateHifzBadge() {
+    const n = this.hifz ? this.hifz.dueItems().length : 0;
+    document.getElementById('hifz-dot')?.classList.toggle('hidden', !n);
+  }
+
+  // تعليم السور المنزّلة في صفحة القارئ
+  async markDownloaded(container, recKey) {
+    try {
+      const pkgs = await this.storage.getAllRecords('surah_packages');
+      const done = new Set(pkgs.filter(p => String(p.reciterId) === String(recKey)).map(p => p.surahId));
+      container.querySelectorAll('[data-rp-dl]').forEach(btn => {
+        if (done.has(Number(btn.dataset.rpDl))) { btn.querySelector('span').textContent = 'تم التنزيل'; btn.disabled = true; btn.classList.add('is-done'); }
+      });
+    } catch {}
+  }
+
+  bindNewEvents() {
+    document.querySelectorAll('[data-listen-tab]').forEach(b => b.addEventListener('click', () => this.openListenTab(b.dataset.listenTab)));
+    // لا نشغّل الإذاعة والتلاوة معًا
+    this.player.audio.addEventListener('play', () => { if (this.radio.state !== 'stopped') this.radio.stop(); });
+    // تنبيه المراجعة: مرة واحدة عند الفتح إن كان هناك مقاطع مستحقة
+    const due = this.hifz.dueItems().length;
+    if (due) setTimeout(() => this.showToast(`لديك ${due} ${due === 1 ? 'مقطع' : 'مقاطع'} للمراجعة اليوم في قسم الحفظ.`), 3500);
+  }
+
+  // قائمة التشغيل واختيار القارئ داخل المشغل
+  setupPlayerExtras() {
+    const sel = document.getElementById('player-reciter-select');
+    sel.addEventListener('change', (e) => { this.storage.saveSettings({ reciterId: e.target.value }); this.player.switchReciter(e.target.value); this.populateSelectors(); });
+    const q = document.getElementById('player-queue');
+    const render = () => {
+      const { queue, queueIndex } = this.player;
+      q.innerHTML = queue.length ? queue.map((it, i) => {
+        const ch = this.chapters.find(c => c.id === it.surah);
+        return `<div class="pq-row ${i === queueIndex ? 'is-on' : ''}"><button class="pq-play" data-pq-play="${i}" type="button">${i === queueIndex ? icon('pause') : icon('play')}<span>سورة ${esc(ch?.name_arabic || it.surah)}<small>${esc(library.nameOf(it.reciterKey))}</small></span></button><button class="icon-btn icon-btn-quiet" data-pq-del="${i}" type="button" aria-label="حذف من القائمة">${icon('trash')}</button></div>`;
+      }).join('') + '<button class="btn btn-outline btn-sm" data-pq-clear type="button"><span>مسح القائمة</span></button>' : '<p class="subtitle">القائمة فارغة. أضف سورًا من صفحة أي قارئ.</p>';
+    };
+    this.player.onQueueChange = render; render();
+    q.addEventListener('click', (e) => {
+      const p = e.target.closest('[data-pq-play]'); if (p) return this.player.playQueueIndex(Number(p.dataset.pqPlay));
+      const d = e.target.closest('[data-pq-del]'); if (d) { this.player.removeFromQueue(Number(d.dataset.pqDel)); return render(); }
+      if (e.target.closest('[data-pq-clear]')) { this.player.clearQueue(); render(); }
     });
   }
 
