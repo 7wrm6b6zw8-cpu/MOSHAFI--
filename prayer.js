@@ -1,7 +1,6 @@
 import { buildICS, computePrayerTimes, currentAndNext, METHODS, CITIES, PRAYER_ORDER, PRAYER_NAMES, formatTime, formatCountdown, hijriDate, gregorianDate, suggestMethod } from './prayer-calc.js';
 import { icon } from './icons.js';
 import { escapeHtml as esc, normalizeArabic } from './data.js';
-import { AdhanPlayer, BUILTIN } from './adhan.js';
 
 const DEFAULT_LOC = { mode: 'city', name: 'مكة المكرمة', lat: 21.3891, lng: 39.8579, zone: 'Asia/Riyadh', isDefault: true };
 const rad = (d) => d * Math.PI / 180;
@@ -21,8 +20,6 @@ export class PrayerManager {
     this.cache = { key: null, value: null };
     this.fired = new Set();      // مفاتيح التنبيهات التي أُطلقت (حتى لا تتكرر)
     this.timer = null;
-    this.adhan = new AdhanPlayer(app.storage, () => this.onAdhanChange());
-    this.adhanSrc = undefined;   // وصف مصدر ملف الأذان (يُحمَّل بشكل غير متزامن)
   }
 
   // ===== الإعدادات =====
@@ -35,7 +32,7 @@ export class PrayerManager {
       asr: s.prayerAsr || 'standard',
       adjust: s.prayerAdjust || {},
       hijriAdj: s.hijriAdjust || 0,
-      notify: { adhan: false, keepAlive: false, volume: 1, ...(s.prayerNotify || { enabled: false, before: 0, prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true }, sound: true }) },
+      notify: { ...(s.prayerNotify || { enabled: false, before: 0, prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true }, sound: true }) },
       hour12: s.prayerHour12 !== false
     };
   }
@@ -71,25 +68,9 @@ export class PrayerManager {
     };
     tick();
     this.timer = setInterval(tick, 1000);
-    this.armUnlock();
   }
 
-  // المتصفحات تمنع تشغيل الصوت تلقائيًا حتى يلمس المستخدم الشاشة مرة بعد فتح التطبيق؛ نفتح القفل عند أول لمسة
-  armUnlock() {
-    const n = this.cfg().notify;
-    if (this._armed || !n.enabled || !n.adhan) return;
-    this._armed = true;
-    const h = async () => {
-      document.removeEventListener('click', h, true); document.removeEventListener('touchend', h, true);
-      this._armed = false;
-      await this.adhan.unlock();
-      if (this.cfg().notify.keepAlive) this.adhan.startKeepAlive();
-    };
-    document.addEventListener('click', h, true);
-    document.addEventListener('touchend', h, true);
-  }
-
-  // ===== التنبيهات والأذان (تعمل والتطبيق مفتوح أو في الخلفية؛ لا يمكن للمتصفحات تشغيل صوت والتطبيق مغلق تمامًا) =====
+  // ===== التنبيهات (تعمل والتطبيق مفتوح أو في الخلفية؛ لا يمكن للمتصفحات تشغيل صوت والتطبيق مغلق تمامًا) =====
   checkNotifications(st) {
     const n = st.cfg.notify;
     if (!n.enabled) return;
@@ -105,22 +86,13 @@ export class PrayerManager {
         const at = t - before * 60000, id = `${dayId}|${key}|rem${before}`;
         if (now >= at && now - at < 90000 && !this.fired.has(id)) { this.fired.add(id); this.notify(key, before, n.sound); }
       }
-      // عند دخول الوقت: الأذان إن فُعّل، وإلا تنبيه عادي. لا نطلق ما فات منذ أكثر من 90 ثانية
+      // عند دخول الوقت: تنبيه عادي. لا نطلق ما فات منذ أكثر من 90 ثانية
       const id2 = `${dayId}|${key}|now`;
       if (now >= t && now - t < 90000 && !this.fired.has(id2)) {
         this.fired.add(id2);
-        if (n.adhan) this.callToPrayer(key, n);
-        else if (before === 0) this.notify(key, 0, n.sound);
+        if (before === 0) this.notify(key, 0, n.sound);
       }
     }
-  }
-
-  async callToPrayer(key, n) {
-    const body = `حان الآن موعد صلاة ${PRAYER_NAMES[key]}`;
-    this.app.showToast(body);
-    this.systemNotify(body, key);
-    const ok = await this.adhan.play(key, n.volume ?? 1);
-    if (!ok && n.sound !== false) this.chime(); // لا يوجد ملف أذان أو مُنع التشغيل: نغمة هادئة بدلًا منه
   }
 
   async notify(key, before, sound) {
@@ -174,133 +146,6 @@ export class PrayerManager {
       return false;
     }
     return true;
-  }
-
-  // ===== بطاقة الأذان =====
-  notifPerm() { return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission; }
-
-  adhanCardHTML(c) {
-    const n = c.notify;
-    const on = !!(n.enabled && n.adhan);
-    const perm = this.notifPerm();
-    const permTxt = perm === 'granted' ? ['ok', 'الإشعارات مسموحة'] : perm === 'denied' ? ['bad', 'الإشعارات محظورة: فعّلها من إعدادات المتصفح أو الموقع'] : perm === 'unsupported' ? ['warn', 'الإشعارات غير مدعومة هنا (على iPhone ثبّت التطبيق على الشاشة الرئيسية أولًا)'] : ['warn', 'الإشعارات لم تُفعَّل بعد'];
-    if (!on) {
-      return `
-      <section class="ad-card" aria-label="الأذان">
-        <div class="ad-head"><span class="ad-ico">${icon('bell')}</span><div><strong>الأذان عند دخول الوقت</strong><small>اضغط مرة واحدة ويتولى التطبيق الباقي</small></div></div>
-        <button class="btn btn-primary ad-main" data-ad-enable type="button"><span>تفعيل الأذان</span></button>
-        <p class="subtitle">يطلب إذن الإشعارات ويفتح الصوت ويفعّل الصلوات الخمس معًا. يمكنك لاحقًا إيقاف أي صلاة بالجرس بجانبها.</p>
-      </section>`;
-    }
-    const soundTxt = this.adhan.unlocked ? ['ok', 'الصوت جاهز'] : ['warn', 'الصوت يحتاج لمسة واحدة على الشاشة بعد فتح التطبيق'];
-    return `
-      <section class="ad-card is-on" aria-label="الأذان">
-        <div class="ad-head"><span class="ad-ico">${icon('bell')}</span><div><strong>الأذان مفعّل</strong><small>يُرفع عند دخول وقت كل صلاة مفعّلة بالجرس</small></div>
-          <button class="btn btn-outline btn-sm" data-ad-off type="button"><span>إيقاف</span></button></div>
-        <ul class="ad-checks">
-          <li class="${permTxt[0]}">${permTxt[1]}</li>
-          <li class="${soundTxt[0]}">${soundTxt[1]}${this.adhan.unlocked ? '' : ' <button class="ad-link" data-ad-unlock type="button">افتح الصوت الآن</button>'}</li>
-          <li class="${this.adhanSrc ? 'ok' : 'warn'}" id="ad-src">${this.adhanSrc === undefined ? 'جارٍ فحص ملف الأذان…' : this.adhanSrc ? `ملف الأذان: ${esc(this.adhanSrc.name)}` : 'لا يوجد أذان متاح. اختر من القائمة أدناه.'}</li>
-        </ul>
-        <div class="ad-btns">
-          <button class="btn btn-secondary btn-sm" data-ad-test type="button"><span>تجربة الأذان</span></button>
-          ${this.adhan.playing ? '<button class="btn btn-danger btn-sm" data-ad-stop type="button"><span>إيقاف الصوت</span></button>' : ''}
-        </div>
-        <details class="ad-more">
-          <summary>خيارات الأذان</summary>
-          <div class="ad-more-body">
-            <label class="pr-lab">اختر الأذان</label>
-            <div class="ad-sounds">${BUILTIN.map(b => `
-              <div class="ad-sound">
-                <label class="pr-check"><input type="radio" name="ad-sound" value="${b.id}" ${this.adhan.choice('general') === b.id ? 'checked' : ''}/> <span>${esc(b.name)}<small>${esc(b.credit)}</small></span></label>
-                <button class="btn btn-outline btn-sm" data-ad-prev="${b.id}" type="button"><span>استماع</span></button>
-              </div>`).join('')}</div>
-            <label class="pr-lab" for="ad-sound-fajr">أذان الفجر</label>
-            <select id="ad-sound-fajr" class="select"><option value="same" ${this.adhan.choice('fajr') === 'same' ? 'selected' : ''}>نفس الأذان العام</option>${BUILTIN.map(b => `<option value="${b.id}" ${this.adhan.choice('fajr') === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
-            <p class="subtitle">هذه تسجيلات برخص مفتوحة من ويكيميديا كومنز. تُحفظ على جهازك بعد أول تشغيل لتعمل بدون إنترنت. للأذان الذي تفضّله (مكة، المدينة، مصر…) اختر ملفه من جهازك بالزر التالي، وله الأولوية.</p>
-            <label class="pr-lab">ملف الأذان (من جهازك)</label>
-            <div class="ad-file-row">
-              <label class="btn btn-outline btn-sm ad-pick"><span>اختيار ملف الأذان</span><input id="ad-file" type="file" accept="audio/*" hidden /></label>
-              <label class="btn btn-outline btn-sm ad-pick"><span>أذان مختلف للفجر</span><input id="ad-file-fajr" type="file" accept="audio/*" hidden /></label>
-              <button class="btn btn-outline btn-sm" data-ad-clear type="button"><span>حذف الملفات</span></button>
-            </div>
-            <label class="pr-lab" for="ad-volume">مستوى الصوت</label>
-            <input id="ad-volume" type="range" min="0.2" max="1" step="0.1" value="${n.volume ?? 1}" />
-            <label class="pr-check"><input type="checkbox" id="ad-keep" ${n.keepAlive ? 'checked' : ''}/> وضع الانتظار: يبقي التطبيق نشطًا في الخلفية بصوت صامت (يستهلك بطارية أكثر)</label>
-            <p class="subtitle">لا يستطيع أي تطبيق ويب تشغيل صوت وهو مغلق تمامًا. لضمان الأذان بعد إغلاق التطبيق استخدم «تصدير التقويم» في الإعدادات أسفل الصفحة أو منبّه الجوال.</p>
-          </div>
-        </details>
-      </section>`;
-  }
-
-  async refreshAdhanInfo() {
-    try { this.adhanSrc = await this.adhan.describeSource(); } catch { this.adhanSrc = null; }
-    const el = document.getElementById('ad-src');
-    if (el) {
-      el.className = this.adhanSrc ? 'ok' : 'warn';
-      el.textContent = this.adhanSrc ? `ملف الأذان: ${this.adhanSrc.name}` : 'لا يوجد أذان متاح. اختر من القائمة أدناه.';
-    }
-  }
-
-  renderAdhanSlot() {
-    const slot = document.getElementById('adhan-slot');
-    if (!slot) return;
-    const open = slot.querySelector('.ad-more')?.open;
-    slot.innerHTML = this.adhanCardHTML(this.cfg());
-    if (open) { const d = slot.querySelector('.ad-more'); if (d) d.open = true; }
-    this.refreshAdhanInfo();
-  }
-
-  // شريط عائم يظهر أثناء الأذان ليتيح إيقافه من أي صفحة
-  onAdhanChange() {
-    let bar = document.getElementById('adhan-bar');
-    if (this.adhan.playing) {
-      if (!bar) {
-        bar = document.createElement('div');
-        bar.id = 'adhan-bar'; bar.className = 'adhan-bar'; bar.setAttribute('role', 'alert');
-        bar.innerHTML = '<span>الأذان يُرفع الآن</span><button type="button" class="btn btn-gold btn-sm"><span>إيقاف</span></button>';
-        bar.querySelector('button').addEventListener('click', () => this.adhan.stop());
-        document.body.appendChild(bar);
-      }
-    } else bar?.remove();
-    if (this.root.classList.contains('active')) this.renderAdhanSlot();
-  }
-
-  // يُستدعى من داخل ضغطة المستخدم: يبدأ فتح الصوت وطلب الإشعارات معًا قبل أي انتظار (شرط المتصفحات)
-  async enableAdhan() {
-    const pUnlock = this.adhan.unlock();
-    const pPerm = (typeof Notification !== 'undefined' && Notification.permission === 'default')
-      ? Notification.requestPermission().catch(() => 'default') : Promise.resolve(this.notifPerm());
-    const [unlocked, perm] = await Promise.all([pUnlock, pPerm]);
-    const c = this.cfg();
-    const has = c.notify.enabled && Object.values(c.notify.prayers || {}).some(Boolean);
-    const prayers = has ? c.notify.prayers : { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
-    this.save({ prayerNotify: { ...c.notify, enabled: true, adhan: true, prayers } });
-    this.armUnlock();
-    this.adhan.cacheBuiltin(this.adhan.choice('general')); // حفظ الأذان الافتراضي للعمل بدون إنترنت
-    this.render();
-    const notes = [];
-    if (perm === 'denied') notes.push('الإشعارات محظورة من إعدادات المتصفح');
-    else if (perm === 'unsupported' || typeof Notification === 'undefined') notes.push('الإشعارات غير مدعومة هنا (على iPhone ثبّت التطبيق على الشاشة الرئيسية)');
-    if (!unlocked) notes.push('لم يُفتح الصوت، المس الشاشة مرة بعد فتح التطبيق');
-    this.app.showToast(notes.length ? `تم تفعيل الأذان. ملاحظة: ${notes.join('، ')}.` : 'تم تفعيل الأذان لجميع الصلوات.');
-  }
-
-  async testAdhan() {
-    await this.adhan.unlock(); // ضغطة المستخدم تفتح القفل
-    const n = this.cfg().notify;
-    const ok = await this.adhan.play('general', n.volume ?? 1);
-    if (!ok) { this.app.showToast('لا يوجد ملف أذان. اختر ملفًا من «خيارات الأذان». سيُشغَّل الآن نغمة التنبيه.'); this.chime(); }
-  }
-
-  async pickAdhanFile(slot, input) {
-    const f = input.files && input.files[0]; input.value = '';
-    if (!f) return;
-    try {
-      await this.adhan.saveCustom(slot, f);
-      this.app.showToast(slot === 'fajr' ? 'تم حفظ أذان الفجر على جهازك.' : 'تم حفظ ملف الأذان على جهازك.');
-      this.refreshAdhanInfo();
-    } catch (e) { this.app.showToast(e.message || 'تعذر حفظ الملف.'); }
   }
 
   // ===== الموقع =====
@@ -372,8 +217,6 @@ export class PrayerManager {
         <div class="pr-hero-sub">${st.current ? `الصلاة الحالية: ${PRAYER_NAMES[st.current.key]}` : ''}</div>
       </section>
 
-      <div id="adhan-slot">${this.adhanCardHTML(c)}</div>
-
       <ul class="pr-list">${rows}</ul>
 
       <details class="pr-settings">
@@ -408,7 +251,6 @@ export class PrayerManager {
         </div>
       </details>`;
     this.tickUI(st);
-    this.refreshAdhanInfo();
   }
 
   tzFor(c) { return c.loc.mode === 'gps' ? undefined : (c.loc.zone || undefined); }
@@ -480,14 +322,6 @@ export class PrayerManager {
     if (bell) return this.toggleBell(bell.dataset.prBell);
     if (e.target.closest('[data-pr-ics]')) return this.exportICS();
     if (e.target.closest('[data-pr-test]')) return this.notify('fajr', 0, this.cfg().notify.sound !== false);
-    if (e.target.closest('[data-ad-enable]')) return this.enableAdhan();
-    if (e.target.closest('[data-ad-unlock]')) return this.adhan.unlock().then(() => this.renderAdhanSlot());
-    if (e.target.closest('[data-ad-test]')) return this.testAdhan();
-    if (e.target.closest('[data-ad-stop]')) return this.adhan.stop();
-    const prev = e.target.closest('[data-ad-prev]');
-    if (prev) { this.adhan.unlock().then(() => this.adhan.previewBuiltin(prev.dataset.adPrev)).then(ok => { if (!ok) this.app.showToast('تعذر تشغيل هذا الأذان. تحقق من الاتصال بالإنترنت أو اختر ملفًا من جهازك.'); }); return; }
-    if (e.target.closest('[data-ad-off]')) { const c = this.cfg(); this.adhan.stop(); this.adhan.stopKeepAlive(); this.save({ prayerNotify: { ...c.notify, adhan: false, keepAlive: false } }); return this.render(); }
-    if (e.target.closest('[data-ad-clear]')) { if (confirm('حذف ملفات الأذان المحفوظة على جهازك؟')) { Promise.all([this.adhan.deleteCustom('general'), this.adhan.deleteCustom('fajr')]).then(() => { this.app.showToast('حُذفت ملفات الأذان.'); this.refreshAdhanInfo(); }); } return; }
   }
 
   exportICS() {
@@ -517,17 +351,6 @@ export class PrayerManager {
   async onChange2(e) {
     const id = e.target.id;
     const c = this.cfg();
-    if (id === 'ad-file') return this.pickAdhanFile('general', e.target);
-    if (id === 'ad-file-fajr') return this.pickAdhanFile('fajr', e.target);
-    if (e.target.name === 'ad-sound') { this.adhan.setChoice('general', e.target.value); this.adhan.cacheBuiltin(e.target.value).then(ok => { if (ok) this.app.showToast('حُفظ الأذان على جهازك للعمل بدون إنترنت.'); }); this.refreshAdhanInfo(); return; }
-    if (id === 'ad-sound-fajr') { this.adhan.setChoice('fajr', e.target.value); if (e.target.value !== 'same') this.adhan.cacheBuiltin(e.target.value); return; }
-    if (id === 'ad-volume') { this.save({ prayerNotify: { ...c.notify, volume: Number(e.target.value) } }); return; }
-    if (id === 'ad-keep') {
-      this.save({ prayerNotify: { ...c.notify, keepAlive: e.target.checked } });
-      if (e.target.checked) { const ok = await this.adhan.startKeepAlive(); this.app.showToast(ok ? 'وضع الانتظار يعمل. أوقفه إن لاحظت استهلاكًا للبطارية.' : 'تعذر تشغيل وضع الانتظار. المس الشاشة ثم أعد المحاولة.'); }
-      else this.adhan.stopKeepAlive();
-      return;
-    }
     if (id === 'pr-method') this.save({ prayerMethod: e.target.value });
     else if (id === 'pr-asr') this.save({ prayerAsr: e.target.value });
     else if (id === 'pr-hijri-adj') this.save({ hijriAdjust: Number(e.target.value) });
