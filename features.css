@@ -327,3 +327,8 @@
   padding: 10px 14px; border-radius: 16px; font-weight: 700; color: #FBF0CC;
   background: linear-gradient(135deg, #062E22, #0F5A44); border: 1.5px solid #CDAA5B; box-shadow: var(--sh-3);
 }
+
+.ad-sounds { display: flex; flex-direction: column; gap: 8px; }
+.ad-sound { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: var(--r-md); background: var(--bg-sunken); }
+.ad-sound .pr-check { flex: 1; min-width: 0; align-items: flex-start; }
+.ad-sound small { display: block; font-size: 0.7rem; color: var(--ink-3); line-height: 1.4; }

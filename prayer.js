@@ -1,7 +1,7 @@
 import { buildICS, computePrayerTimes, currentAndNext, METHODS, CITIES, PRAYER_ORDER, PRAYER_NAMES, formatTime, formatCountdown, hijriDate, gregorianDate, suggestMethod } from './prayer-calc.js';
 import { icon } from './icons.js';
 import { escapeHtml as esc, normalizeArabic } from './data.js';
-import { AdhanPlayer } from './adhan.js';
+import { AdhanPlayer, BUILTIN } from './adhan.js';
 
 const DEFAULT_LOC = { mode: 'city', name: 'مكة المكرمة', lat: 21.3891, lng: 39.8579, zone: 'Asia/Riyadh', isDefault: true };
 const rad = (d) => d * Math.PI / 180;
@@ -200,7 +200,7 @@ export class PrayerManager {
         <ul class="ad-checks">
           <li class="${permTxt[0]}">${permTxt[1]}</li>
           <li class="${soundTxt[0]}">${soundTxt[1]}${this.adhan.unlocked ? '' : ' <button class="ad-link" data-ad-unlock type="button">افتح الصوت الآن</button>'}</li>
-          <li class="${this.adhanSrc ? 'ok' : 'warn'}" id="ad-src">${this.adhanSrc === undefined ? 'جارٍ فحص ملف الأذان…' : this.adhanSrc ? `ملف الأذان: ${esc(this.adhanSrc.name)}` : 'لم يُحدَّد ملف أذان بعد (ستُشغَّل نغمة هادئة). اختر ملفًا من جهازك أدناه.'}</li>
+          <li class="${this.adhanSrc ? 'ok' : 'warn'}" id="ad-src">${this.adhanSrc === undefined ? 'جارٍ فحص ملف الأذان…' : this.adhanSrc ? `ملف الأذان: ${esc(this.adhanSrc.name)}` : 'لا يوجد أذان متاح. اختر من القائمة أدناه.'}</li>
         </ul>
         <div class="ad-btns">
           <button class="btn btn-secondary btn-sm" data-ad-test type="button"><span>تجربة الأذان</span></button>
@@ -209,6 +209,15 @@ export class PrayerManager {
         <details class="ad-more">
           <summary>خيارات الأذان</summary>
           <div class="ad-more-body">
+            <label class="pr-lab">اختر الأذان</label>
+            <div class="ad-sounds">${BUILTIN.map(b => `
+              <div class="ad-sound">
+                <label class="pr-check"><input type="radio" name="ad-sound" value="${b.id}" ${this.adhan.choice('general') === b.id ? 'checked' : ''}/> <span>${esc(b.name)}<small>${esc(b.credit)}</small></span></label>
+                <button class="btn btn-outline btn-sm" data-ad-prev="${b.id}" type="button"><span>استماع</span></button>
+              </div>`).join('')}</div>
+            <label class="pr-lab" for="ad-sound-fajr">أذان الفجر</label>
+            <select id="ad-sound-fajr" class="select"><option value="same" ${this.adhan.choice('fajr') === 'same' ? 'selected' : ''}>نفس الأذان العام</option>${BUILTIN.map(b => `<option value="${b.id}" ${this.adhan.choice('fajr') === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+            <p class="subtitle">هذه تسجيلات برخص مفتوحة من ويكيميديا كومنز. تُحفظ على جهازك بعد أول تشغيل لتعمل بدون إنترنت. للأذان الذي تفضّله (مكة، المدينة، مصر…) اختر ملفه من جهازك بالزر التالي، وله الأولوية.</p>
             <label class="pr-lab">ملف الأذان (من جهازك)</label>
             <div class="ad-file-row">
               <label class="btn btn-outline btn-sm ad-pick"><span>اختيار ملف الأذان</span><input id="ad-file" type="file" accept="audio/*" hidden /></label>
@@ -229,7 +238,7 @@ export class PrayerManager {
     const el = document.getElementById('ad-src');
     if (el) {
       el.className = this.adhanSrc ? 'ok' : 'warn';
-      el.textContent = this.adhanSrc ? `ملف الأذان: ${this.adhanSrc.name}` : 'لم يُحدَّد ملف أذان بعد (ستُشغَّل نغمة هادئة). اختر ملفًا من جهازك أدناه.';
+      el.textContent = this.adhanSrc ? `ملف الأذان: ${this.adhanSrc.name}` : 'لا يوجد أذان متاح. اختر من القائمة أدناه.';
     }
   }
 
@@ -268,6 +277,7 @@ export class PrayerManager {
     const prayers = has ? c.notify.prayers : { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true };
     this.save({ prayerNotify: { ...c.notify, enabled: true, adhan: true, prayers } });
     this.armUnlock();
+    this.adhan.cacheBuiltin(this.adhan.choice('general')); // حفظ الأذان الافتراضي للعمل بدون إنترنت
     this.render();
     const notes = [];
     if (perm === 'denied') notes.push('الإشعارات محظورة من إعدادات المتصفح');
@@ -474,6 +484,8 @@ export class PrayerManager {
     if (e.target.closest('[data-ad-unlock]')) return this.adhan.unlock().then(() => this.renderAdhanSlot());
     if (e.target.closest('[data-ad-test]')) return this.testAdhan();
     if (e.target.closest('[data-ad-stop]')) return this.adhan.stop();
+    const prev = e.target.closest('[data-ad-prev]');
+    if (prev) { this.adhan.unlock().then(() => this.adhan.previewBuiltin(prev.dataset.adPrev)).then(ok => { if (!ok) this.app.showToast('تعذر تشغيل هذا الأذان. تحقق من الاتصال بالإنترنت أو اختر ملفًا من جهازك.'); }); return; }
     if (e.target.closest('[data-ad-off]')) { const c = this.cfg(); this.adhan.stop(); this.adhan.stopKeepAlive(); this.save({ prayerNotify: { ...c.notify, adhan: false, keepAlive: false } }); return this.render(); }
     if (e.target.closest('[data-ad-clear]')) { if (confirm('حذف ملفات الأذان المحفوظة على جهازك؟')) { Promise.all([this.adhan.deleteCustom('general'), this.adhan.deleteCustom('fajr')]).then(() => { this.app.showToast('حُذفت ملفات الأذان.'); this.refreshAdhanInfo(); }); } return; }
   }
@@ -507,6 +519,8 @@ export class PrayerManager {
     const c = this.cfg();
     if (id === 'ad-file') return this.pickAdhanFile('general', e.target);
     if (id === 'ad-file-fajr') return this.pickAdhanFile('fajr', e.target);
+    if (e.target.name === 'ad-sound') { this.adhan.setChoice('general', e.target.value); this.adhan.cacheBuiltin(e.target.value).then(ok => { if (ok) this.app.showToast('حُفظ الأذان على جهازك للعمل بدون إنترنت.'); }); this.refreshAdhanInfo(); return; }
+    if (id === 'ad-sound-fajr') { this.adhan.setChoice('fajr', e.target.value); if (e.target.value !== 'same') this.adhan.cacheBuiltin(e.target.value); return; }
     if (id === 'ad-volume') { this.save({ prayerNotify: { ...c.notify, volume: Number(e.target.value) } }); return; }
     if (id === 'ad-keep') {
       this.save({ prayerNotify: { ...c.notify, keepAlive: e.target.checked } });
