@@ -829,20 +829,22 @@ class MoshafiApp {
     });
 
     // Font Size & Theme & Simple Mode Controls
-    document.getElementById('btn-font-inc').addEventListener('click', () => {
-      const cur = this.storage.getSettings().quranFontSize;
-      if (cur < 48) {
-        this.storage.saveSettings({ quranFontSize: cur + 2 });
-        this.applySettingsToUI();
+    // في وضع الصفحات الخط يُضبط تلقائيًا ليتسع للصفحة، فالأزرار تغيّر معامل التكبير. في وضع الآيات تغيّر الحجم مباشرة.
+    const stepFont = (dir) => {
+      if (this.mushaf.mode === 'page') {
+        const next = this.mushaf.stepPageScale(dir);
+        if (next === null) return this.showToast(dir > 0 ? 'هذا أكبر حجم للخط.' : 'هذا أصغر حجم للخط.');
+        this.showToast(`حجم الخط ${Math.round(next * 100)}٪`);
+        return;
       }
-    });
-    document.getElementById('btn-font-dec').addEventListener('click', () => {
       const cur = this.storage.getSettings().quranFontSize;
-      if (cur > 20) {
-        this.storage.saveSettings({ quranFontSize: cur - 2 });
-        this.applySettingsToUI();
-      }
-    });
+      const next = cur + dir * 2;
+      if (next < 20 || next > 48) return this.showToast(dir > 0 ? 'هذا أكبر حجم للخط.' : 'هذا أصغر حجم للخط.');
+      this.storage.saveSettings({ quranFontSize: next });
+      this.applySettingsToUI();
+    };
+    document.getElementById('btn-font-inc').addEventListener('click', () => stepFont(1));
+    document.getElementById('btn-font-dec').addEventListener('click', () => stepFont(-1));
 
     document.getElementById('btn-theme-toggle').addEventListener('click', () => {
       const next = this.storage.getSettings().theme === 'dark' ? 'light' : 'dark';

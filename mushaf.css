@@ -23,6 +23,7 @@
 .reader-title strong {
   font-family: var(--font-quran); font-size: 1.3rem; font-weight: 700; color: var(--brand-ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 2; padding-block: 0.3em; margin-block: -0.55em; /* لا يُقصّ تشكيل الحروف وأذيالها */
 }
 .reader-title span { font-size: 0.74rem; color: var(--ink-3); font-weight: 600; }
 
@@ -177,3 +178,6 @@
 }
 .tafsir-text { font-size: 1rem; line-height: 2; color: var(--ink); margin-bottom: 16px; white-space: pre-line; }
 .tafsir-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* تكبير الخط في وضع الصفحات: عندما يزيد عن المقاس الملائم يصير الإطار قابلًا للتمرير */
+.mushaf-page-frame.zoomed { overflow-y: auto; -webkit-overflow-scrolling: touch; text-align-last: auto; }

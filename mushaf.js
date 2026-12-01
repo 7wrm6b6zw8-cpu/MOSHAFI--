@@ -350,18 +350,40 @@ export class MushafManager {
     }
   }
 
-  // يضبط حجم الخط ليظهر نص الصفحة كاملًا في الشاشة بدون تمرير، مثل المصحف الورقي
+  // يضبط حجم الخط ليظهر نص الصفحة كاملًا في الشاشة بدون تمرير، مثل المصحف الورقي.
+  // ثم يُطبَّق عليه معامل تكبير/تصغير يختاره المستخدم (pageFontScale): أقل من 1 يصغّر الخط،
+  // وأكثر من 1 يكبّره فيصير الإطار قابلًا للتمرير داخل الصفحة.
+  pageScale() {
+    const v = Number(this.storage.getSettings().pageFontScale);
+    return Number.isFinite(v) && v > 0 ? Math.min(1.8, Math.max(0.7, v)) : 1;
+  }
+
+  // يزيد/ينقص معامل الخط في وضع الصفحات. يرجع المعامل الجديد (أو null إن بلغ الحد).
+  stepPageScale(dir) {
+    const cur = this.pageScale();
+    const next = Math.round((cur + dir * 0.1) * 10) / 10;
+    if (next < 0.7 || next > 1.8) return null;
+    this.storage.saveSettings({ pageFontScale: next });
+    this.fitPage();
+    return next;
+  }
+
   fitPage() {
     const el = document.getElementById('mushaf-content');
     if (!el || this.mode !== 'page' || !el.querySelector('.ayah-inline')) return;
     if (el.clientHeight < 120) return; // القسم مخفي حاليًا
+    const scale = this.pageScale();
+    // القياس يتم على الحالة غير المكبّرة حتى نحصل على أكبر خط يتّسع للصفحة كلها
+    el.classList.remove('zoomed');
     let lo = 12, hi = 34, best = 12;
     while (hi - lo > 0.25) {
       const mid = (lo + hi) / 2;
       el.style.fontSize = `${mid}px`;
       if (el.scrollHeight <= el.clientHeight + 1) { best = mid; lo = mid; } else { hi = mid; }
     }
-    el.style.fontSize = `${best}px`;
+    el.style.fontSize = `${(best * scale).toFixed(2)}px`;
+    el.classList.toggle('zoomed', scale > 1.001);
+    if (scale > 1.001) el.scrollTop = 0;
   }
 
   highlightPlayingVerse(verseKey) {

@@ -1,5 +1,5 @@
 // عند كل نشر جديد: غيّر رقم VERSION ليتجدد الكاش (والـ shell يتحدّث تلقائيًا أيضًا بنمط stale-while-revalidate)
-const VERSION = 'v17';
+const VERSION = 'v18';
 const APP_SHELL_CACHE = `moshafi-shell-${VERSION}`;
 const RUNTIME_CACHE = `moshafi-runtime-${VERSION}`;
 const AUDIO_CACHE = 'moshafi-audio-v1'; // يديره التطبيق (التنزيلات) ولا يُحذف هنا
@@ -10,7 +10,7 @@ const SHELL_ASSETS = [
   './main.css', './mushaf.css', './player.css', './responsive.css',
   './app.js', './mushaf.js', './audio.js', './word-sync.js', './tafsir.js',
   './search.js', './storage.js', './config.js', './data.js', './quran-api.js', './progress.js', './analytics.js',
-  './features.css', './icons.js', './reciters.js', './reciters-ui.js', './radio.js', './prayer-calc.js', './prayer.js', './qibla.js',
+  './features.css', './icons.js', './reciters.js', './reciters-ui.js', './radio.js', './prayer-calc.js', './prayer.js', './qibla.js', './adhan.js',
   './privacy.html', './terms.html', './azkar-data.js', './azkar.js', './hifz-engine.js', './hifz.js', './home.js',
   './icon-192.png', './icon-512.png',
   './icon-maskable-192.png', './icon-maskable-512.png'
@@ -143,4 +143,14 @@ self.addEventListener('fetch', (event) => {
   if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
     event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE, { trim: RUNTIME_MAX_ENTRIES }));
   }
+});
+
+// الضغط على إشعار الصلاة يفتح التطبيق (أو يعيده للواجهة إن كان مفتوحًا)
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) { if ('focus' in c) return c.focus(); }
+    if (self.clients.openWindow) return self.clients.openWindow('./');
+  })());
 });

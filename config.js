@@ -14,3 +14,10 @@ export const MQ_BASE = ls('moshafi_mq_base', WORKER ? `${WORKER}/mq` : 'https://
 // الوضع الافتراضي صارم (متوافق). لإيقافه لتجربتك الشخصية فقط: localStorage.moshafi_qf_strict = '0'
 export const QF_STRICT = ls('moshafi_qf_strict', '1') !== '0';
 export const QF_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+
+// روابط ملفات الأذان (اختياري). اتركها فارغة لاستخدام ملف تختاره من جهازك داخل التطبيق، أو ضع ملفات
+// adhan/adhan.mp3 و adhan/adhan-fajr.mp3 بجانب التطبيق. يجب أن يكون الرابط لملف تملك حق استخدامه ويسمح بالتشغيل من موقعك.
+export const ADHAN_URLS = {
+  general: ls('moshafi_adhan_url', ''),
+  fajr: ls('moshafi_adhan_fajr_url', '')
+};
