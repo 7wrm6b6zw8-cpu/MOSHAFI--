@@ -663,3 +663,11 @@ input[type="range"]::-webkit-slider-thumb {
 }
 input[type="range"]::-moz-range-track { height: 6px; border-radius: 99px; background: var(--line); }
 input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #CFA84F; border: 2px solid #fff; }
+
+/* ===== خانة اختيار القارئ في قسم الاستماع ===== */
+.reciter-selector-box {
+  flex: 1 1 100%; min-width: 0; width: 100%;
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+}
+.reciter-selector-box > label { font-weight: 700; color: var(--ink-2); font-size: 0.9rem; }
+.reciter-selector-box .select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
